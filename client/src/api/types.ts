@@ -4,7 +4,10 @@ export type VaultType = 'PERSONAL' | 'SHARED';
 export type VaultState = 'ACTIVE' | 'DORMANT';
 /** SEALED: end-to-end encrypted (roadmap 3.6). The server only ever has ciphertext. */
 export type VaultEncryption = 'SERVER' | 'SEALED';
-export type MemberRole = 'OWNER' | 'MEMBER';
+/** MEMBER is shown as "Contributor" (adds memories); VIEWER reads and reflects only (roadmap 7.4). */
+export type MemberRole = 'OWNER' | 'MEMBER' | 'VIEWER';
+/** Who can see a memory (roadmap 7.4): everyone in the vault, or selected members plus its creator. */
+export type Audience = 'EVERYONE' | 'SELECTED';
 export type MemberStatus = 'INVITED' | 'ACTIVE' | 'DECLINED' | 'REMOVED' | 'LEFT';
 export type MemoryState = 'DRAFT' | 'SEALING' | 'LOCKED' | 'ARCHIVED';
 export type AssetType = 'PHOTO' | 'VIDEO' | 'AUDIO';
@@ -72,6 +75,8 @@ export interface Me {
   email: string;
   displayName: string;
   createdAt: string;
+  /** Roadmap 9.1. Missing on servers older than V28; treat that as confirmed. */
+  emailVerified?: boolean;
 }
 
 export interface Vault {
@@ -93,6 +98,8 @@ export interface KeyBundle {
   passphraseKdf: import('@/lib/sealed').Kdf;
   wrappedByRecovery: string;
   recoveryKdf: import('@/lib/sealed').Kdf;
+  /** ML-KEM-768 public key (roadmap 6.1); null on bundles made before format v4 until a device publishes it. */
+  pqPublicKey?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -111,8 +118,9 @@ export interface DeviceApproval {
 export interface VaultKeyState {
   vaultId: string;
   currentVersion: number;
-  myKeys: { keyVersion: number; wrappedKey: string; wrappedBy: string; createdAt: string }[];
-  members: { userId: string; publicKey: string; fingerprint: string }[];
+  /** `wrappedByPublicKey`: the wrapper's key when the copy was stored (format-2 copies are verified with it). */
+  myKeys: { keyVersion: number; wrappedKey: string; wrappedBy: string; wrappedByPublicKey: string | null; createdAt: string }[];
+  members: { userId: string; publicKey: string; fingerprint: string; pqPublicKey?: string | null }[];
   /** Active members who don't have the current version yet. */
   missingCurrent: string[];
 }
@@ -124,6 +132,25 @@ export interface EncryptedFields {
   thought: string | null;
   feeling: string | null;
   location: string | null;
+  /** Encrypted "lat,lng" (roadmap 5.1). */
+  coordinates?: string | null;
+}
+
+/** An independent timestamp of a locked memory's content hash (roadmap 6.2). */
+export interface MemoryTimestamp {
+  id: string;
+  kind: 'OTS' | 'RFC3161';
+  provider: string;
+  /** PENDING: not stamped yet · STAMPED: OpenTimestamps waiting for Bitcoin · COMPLETE · FAILED. */
+  status: 'PENDING' | 'STAMPED' | 'COMPLETE' | 'FAILED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A memory's map position, WGS 84 degrees (roadmap 5.1). */
+export interface Coordinates {
+  latitude: number;
+  longitude: number;
 }
 
 export interface Member {
@@ -184,6 +211,8 @@ export interface Memory {
   thought: string | null;
   feeling: string | null;
   location: string | null;
+  /** Map position; null when not pinned (or, in a sealed vault, until decrypted on the device). */
+  coordinates?: Coordinates | null;
   occurredAt: string;
   revealAt: string | null;
   sealedCapsule: boolean;
@@ -194,6 +223,9 @@ export interface Memory {
   assets: Asset[];
   /** Set in sealed vaults (the plaintext fields are then null until decrypted on the device). */
   encrypted?: EncryptedFields | null;
+  /** Roadmap 7.4. Missing on responses from servers older than V25. */
+  audience?: Audience;
+  audienceUserIds?: string[];
 }
 
 export interface MemoryInput {
@@ -203,6 +235,7 @@ export interface MemoryInput {
   location?: string | null;
   occurredAt?: string | null;
   revealAt?: string | null;
+  coordinates?: Coordinates | null;
 }
 
 export interface Reflection {
@@ -261,4 +294,64 @@ export interface TimelinePage {
   memories: Memory[];
   /** Opaque; pass back as `cursor` to load the next page. Undefined on the last page. */
   nextCursor?: string;
+}
+
+/** Legacy contacts (roadmap 7.3). */
+export type LegacyState = 'ACTIVE' | 'WAITING' | 'RELEASED';
+
+export interface LegacyContact {
+  id: string;
+  userId: string;
+  displayName: string | null;
+  vaultIds: string[];
+  createdAt: string;
+}
+
+export interface LegacyNamedBy {
+  ownerId: string;
+  displayName: string | null;
+  state: LegacyState;
+  releasedAt: string | null;
+}
+
+export interface LegacyPlan {
+  state: LegacyState;
+  lastActivityAt: string;
+  /** When the waiting period would start if there's no activity before then (null without contacts). */
+  waitingStartsAt: string | null;
+  waitingUntil: string | null;
+  releasedAt: string | null;
+  maxContacts: number;
+  /** ISO 8601 durations, e.g. "PT720H". */
+  checkInInterval: string;
+  missedCheckIns: number;
+  waitingPeriod: string;
+  contacts: LegacyContact[];
+  namedBy: LegacyNamedBy[];
+}
+
+/** Assistant tokens for AI assistants through MCP (roadmap 12.1). */
+export type AssistantScope =
+  | 'lock.vaults.read'
+  | 'lock.memories.read'
+  | 'lock.location.read'
+  | 'lock.media.read'
+  | 'lock.drafts.write'
+  | 'lock.reflections.write';
+
+export interface AssistantToken {
+  id: string;
+  name: string;
+  scopes: AssistantScope[];
+  vaultIds: string[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface CreatedAssistantToken {
+  /** Shown once; Lock keeps only a hash. */
+  token: string;
+  details: AssistantToken;
 }

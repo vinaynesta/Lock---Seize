@@ -41,6 +41,9 @@ export async function registerForPush(): Promise<void> {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
         name: 'Lock',
+        // Exported at runtime (build/index.js re-exports NotificationChannelManager.types); the lint
+        // rule can't follow the compiled enum in expo-notifications 58.
+        // eslint-disable-next-line import/namespace
         importance: Notifications.AndroidImportance.DEFAULT,
       });
     }
@@ -68,6 +71,7 @@ export function handleNotificationTaps(): () => void {
     if (typeof data.memoryId === 'string') router.push(`/memory/${data.memoryId}`);
     else if (typeof data.vaultId === 'string' && data.category === 'VAULT_INVITATION') router.push('/');
     else if (data.screen === 'on-this-day') router.push('/');
+    else if (data.screen === 'legacy') router.push('/legacy');
     else if (data.category === 'DELETION_REMINDER') router.push('/settings');
   };
   if (!platform()) return () => undefined;

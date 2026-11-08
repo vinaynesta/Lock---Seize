@@ -21,7 +21,8 @@
       "package": "app.lock.client"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "output": "static"
     },
     "plugins": [
       "expo-router",
@@ -41,8 +42,40 @@
         "expo-camera",
         {
           "cameraPermission": "Lock uses the camera only to scan the code that approves your other device for sealed vaults.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
+          "microphonePermission": "Lock uses the microphone only while you record a voice memory."
+        }
+      ],
+      "expo-video",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Lock uses your location only when you ask it to pin a memory where you are.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false
+        }
+      ],
+      [
+        "expo-maps",
+        {
+          "requestLocationPermission": false
+        }
+      ],
+      [
+        "react-native-libsodium",
+        {}
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Lock uses the microphone only while you record a voice memory."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Lock uses the microphone only while you record a voice memory.",
+          "speechRecognitionPermission": "Lock turns your voice memories into text on this phone. The audio is not sent anywhere for this."
         }
       ]
     ],

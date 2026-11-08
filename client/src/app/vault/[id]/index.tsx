@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Link, router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import { api } from '@/api/lock';
 import type { Memory, MemoryState } from '@/api/types';
@@ -10,8 +10,8 @@ import { PendingSync } from '@/components/PendingSync';
 import { SealedGate } from '@/components/SealedGate';
 import { searchSealed } from '@/lib/sealedVault';
 import { useSealedVault } from '@/lib/useSealed';
-import { Body, Button, Empty, ErrorText, Field, Label, Loading, Screen } from '@/components/ui';
-import { radius, space, useTheme } from '@/theme';
+import { Body, Button, Chip, Empty, ErrorText, Field, Hero, Label, Loading, Screen, TextLink } from '@/components/ui';
+import { serif, space, useTheme } from '@/theme';
 
 const FILTERS: { label: string; state?: MemoryState }[] = [
   { label: 'All' },
@@ -35,7 +35,6 @@ function byYear(memories: Memory[]): [string, Memory[]][] {
 
 export default function VaultTimeline() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const t = useTheme();
   const [filter, setFilter] = useState<MemoryState | undefined>();
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -62,31 +61,60 @@ export default function VaultTimeline() {
     getNextPageParam: (last) => last.nextCursor,
   });
   const memories = useMemo(() => timeline.data?.pages.flatMap((p) => p.memories), [timeline.data]);
+  // Roadmap 7.4: viewers read and reflect, but don't add memories.
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me });
+  const members = useQuery({
+    queryKey: ['members', id],
+    queryFn: () => api.members(id),
+    enabled: vault.data?.type === 'SHARED',
+  });
+  const isViewer = members.data?.some((m) => m.userId === me.data?.id && m.role === 'VIEWER') ?? false;
+  const t = useTheme();
+  const activeMembers = members.data?.filter((m) => m.status === 'ACTIVE').length;
 
   return (
     <Screen>
       <Stack.Screen
         options={{
           title: vault.data?.name ?? 'Vault',
-          headerRight: () =>
-            vault.data?.type === 'SHARED' ? (
-              <Link href={{ pathname: '/vault/[id]/members', params: { id } }} asChild>
-                <Pressable hitSlop={12}>
-                  <Text style={{ color: t.accent, fontSize: 16 }}>Members</Text>
-                </Pressable>
-              </Link>
-            ) : null,
+          headerRight: () => (
+            <View style={{ flexDirection: 'row', gap: space.lg }}>
+              <TextLink title="Map" onPress={() => router.push({ pathname: '/vault/[id]/map', params: { id } })} />
+              {vault.data?.type === 'SHARED' ? (
+                <TextLink title="Members" onPress={() => router.push({ pathname: '/vault/[id]/members', params: { id } })} />
+              ) : null}
+            </View>
+          ),
         }}
       />
 
-      <SealedGate state={sealed} />
-      {isSealed && sealed.status === 'ready' ? <Body muted>🔒 End-to-end encrypted. Only members’ devices can read it.</Body> : null}
-
-      <Button
-        title="Capture a memory"
-        onPress={() => router.push({ pathname: '/vault/[id]/compose', params: { id } })}
-        disabled={isSealed && sealed.status !== 'ready'}
-      />
+      <Hero>
+        <View style={{ gap: space.xs }}>
+          <Text style={{ color: t.accent, fontSize: 12, fontWeight: '700', letterSpacing: 1.4, textTransform: 'uppercase' }}>
+            {[
+              vault.data?.type === 'PERSONAL' ? 'Private vault' : 'Shared vault',
+              activeMembers ? `${activeMembers} member${activeMembers === 1 ? '' : 's'}` : null,
+              isSealed ? 'End-to-end encrypted' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+          <Text accessibilityRole="header" style={{ color: t.text, fontFamily: serif, fontSize: 34, fontWeight: '600', letterSpacing: -0.6 }}>
+            {vault.data?.name ?? ' '}
+          </Text>
+        </View>
+        <SealedGate state={sealed} />
+        {isSealed && sealed.status === 'ready' ? <Body muted style={{ fontSize: 14 }}>Only members’ devices can read it.</Body> : null}
+        {isViewer ? (
+          <Body muted style={{ fontSize: 14 }}>You&apos;re a viewer here: you can read memories and add reflections.</Body>
+        ) : (
+          <Button
+            title="Capture a memory"
+            onPress={() => router.push({ pathname: '/vault/[id]/compose', params: { id } })}
+            disabled={isSealed && sealed.status !== 'ready'}
+          />
+        )}
+      </Hero>
 
       <PendingSync vaultId={id} />
 
@@ -116,32 +144,9 @@ export default function VaultTimeline() {
 
       {debounced ? null : (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-          {FILTERS.map((f) => {
-            const active = f.state === filter;
-            return (
-              <Pressable
-                key={f.label}
-                onPress={() => setFilter(f.state)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                style={{
-                  paddingHorizontal: space.md,
-                  paddingVertical: space.xs + 2,
-                  borderRadius: radius.lg,
-                  borderWidth: 1,
-                  borderColor: active ? t.accent : t.border,
-                  backgroundColor: active ? t.accent : 'transparent',
-                }}>
-                <Text
-                  style={{
-                    color: active ? t.accentText : t.text,
-                    fontWeight: '600',
-                  }}>
-                  {f.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+          {FILTERS.map((f) => (
+            <Chip key={f.label} label={f.label} active={f.state === filter} onPress={() => setFilter(f.state)} />
+          ))}
         </View>
       )}
 
@@ -165,7 +170,7 @@ export default function VaultTimeline() {
           {timeline.hasNextPage ? (
             <Button
               title="Load older memories"
-              variant="secondary"
+              variant="ghost"
               onPress={() => void timeline.fetchNextPage()}
               loading={timeline.isFetchingNextPage}
             />
@@ -176,7 +181,7 @@ export default function VaultTimeline() {
       {isSealed && sealed.status !== 'ready' ? null : (
         <Button
           title="Export this vault"
-          variant="secondary"
+          variant="ghost"
           onPress={() => router.push({ pathname: '/vault/[id]/export', params: { id } })}
         />
       )}

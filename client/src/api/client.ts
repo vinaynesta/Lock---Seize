@@ -139,6 +139,23 @@ export async function requestWithHeaders<T>(
   return { data: (await res.json()) as T, headers: res.headers };
 }
 
+/** A binary GET (e.g. a timestamp proof file), with the same token refresh as {@link request}. */
+export async function requestBytes(path: string): Promise<Uint8Array> {
+  const send = () =>
+    fetch(API_URL + path, { headers: { Accept: '*/*', ...(tokens ? { Authorization: `Bearer ${tokens.accessToken}` } : {}) } });
+  let res = await send();
+  if (res.status === 401 && tokens) {
+    const refreshed = await refreshTokens();
+    if (refreshed === 'ok') res = await send();
+    else if (refreshed === 'rejected') onUnauthorized?.();
+  }
+  if (!res.ok) {
+    const p = await readProblem(res);
+    throw new ApiError(res.status, p.code, p.detail ?? `Request failed (${res.status})`);
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 async function readProblem(res: Response): Promise<Problem> {
   try {
     return await res.json();
