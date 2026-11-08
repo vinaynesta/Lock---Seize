@@ -1,7 +1,7 @@
 import type { Kdf, NewBundle } from '@/lib/sealed';
 import { decryptMemory, decryptReflection } from '@/lib/sealedDecrypt';
 
-import { request, requestWithHeaders } from './client';
+import { request, requestBytes, requestWithHeaders } from './client';
 import type {
   AccountDeletion,
   Asset,
@@ -9,16 +9,19 @@ import type {
   AssetType,
   AssetVariant,
   DeletionRequest,
+  DeviceApproval,
   DevicePlatform,
   IntegrityReport,
-  MfaChallenge,
-  MfaSetup,
-  MfaStatus,
+  KeyBundle,
   Me,
   Member,
   Memory,
   MemoryInput,
   MemoryState,
+  MemoryTimestamp,
+  MfaChallenge,
+  MfaSetup,
+  MfaStatus,
   NotificationPreferences,
   Reflection,
   Relive,
@@ -27,12 +30,10 @@ import type {
   TokenResponse,
   UploadTicket,
   Vault,
-  VaultExport,
   VaultEncryption,
+  VaultExport,
   VaultKeyState,
   VaultType,
-  KeyBundle,
-  DeviceApproval,
 } from './types';
 
 /** Typed wrappers over every Lock API endpoint the client uses. */
@@ -102,24 +103,29 @@ export const api = {
       ...r,
       memory: decryptMemory(r.memory),
       samePeriod: r.samePeriod.map(decryptMemory),
-      reflections: r.reflections.map((x) => decryptReflection(vaultId, x)),
+      reflections: r.reflections.map((x) => decryptReflection(vaultId, r.memory.id, x)),
     };
   },
   onThisDay: async () => (await request<Memory[]>('GET', '/memories/on-this-day')).map(decryptMemory),
   reflections: (memoryId: string, vaultId?: string) =>
     request<Reflection[]>('GET', `/memories/${memoryId}/reflections`).then((rs) =>
-      vaultId ? rs.map((r) => decryptReflection(vaultId, r)) : rs,
+      vaultId ? rs.map((r) => decryptReflection(vaultId, memoryId, r)) : rs,
     ),
   addReflection: (memoryId: string, body: string) =>
     request<Reflection>('POST', `/memories/${memoryId}/reflections`, { body }),
   integrity: (memoryId: string) => request<IntegrityReport>('GET', `/memories/${memoryId}/integrity`),
+  /** Independent timestamps of the content hash (roadmap 6.2). */
+  timestamps: (memoryId: string) => request<MemoryTimestamp[]>('GET', `/memories/${memoryId}/timestamps`),
+  timestampProof: (memoryId: string, timestampId: string) =>
+    requestBytes(`/memories/${memoryId}/timestamps/${timestampId}/proof`),
   requestDeletion: (memoryId: string, password: string, reason?: string, mfaCode?: string) =>
     request<DeletionRequest>('POST', `/memories/${memoryId}/deletion-request`, { password, reason }, mfa(mfaCode)),
   cancelDeletion: (memoryId: string) => request<DeletionRequest>('DELETE', `/memories/${memoryId}/deletion-request`),
 
   // Assets
-  initiateUpload: (memoryId: string, type: AssetType, mimeType: string, sizeBytes: number, checksumSha256: string) =>
-    request<UploadTicket>('POST', `/memories/${memoryId}/assets/upload`, { type, mimeType, sizeBytes, checksumSha256 }),
+  /** `id`: sealed vaults only; the device binds its encryption to an asset id it chose (review F6). */
+  initiateUpload: (memoryId: string, type: AssetType, mimeType: string, sizeBytes: number, checksumSha256: string, id?: string) =>
+    request<UploadTicket>('POST', `/memories/${memoryId}/assets/upload`, { id, type, mimeType, sizeBytes, checksumSha256 }),
   completeUpload: (assetId: string) => request<Asset>('POST', `/assets/${assetId}/complete`),
   /** With a variant, returns that derivative when it exists and the original otherwise. */
   downloadUrl: (assetId: string, variant?: AssetVariant) =>
@@ -159,6 +165,8 @@ export const api = {
 
   // Sealed Vaults (end-to-end encryption, roadmap 3.6). Bodies are built in lib/sealedVault.ts.
   keyBundle: () => request<KeyBundle>('GET', '/account/key-bundle'),
+  /** Roadmap 6.1: publish this account's ML-KEM-768 key (once) for a bundle made before format v4. */
+  publishPqKey: (pqPublicKey: string) => request<KeyBundle>('PUT', '/account/key-bundle/pq-public-key', { pqPublicKey }),
   createKeyBundle: (password: string, bundle: NewBundle, mfaCode?: string) =>
     request<KeyBundle>('POST', '/account/key-bundle', { password, ...bundle }, mfa(mfaCode)),
   changeKeyPassphrase: (password: string, wrap: { wrappedByPassphrase: string; passphraseKdf: Kdf }, mfaCode?: string) =>
@@ -177,6 +185,9 @@ export const api = {
     request<void>('POST', `/assets/${assetId}/sealed-thumbnail/complete`, { width, height }),
   searchSealed: async (vaultId: string, words: string[][]) =>
     (await request<Memory[]>('POST', `/vaults/${vaultId}/search`, { words })).map(decryptMemory),
+  /** Ids of the caller's own sealed memories that have no device-computed search tokens yet. */
+  unindexedSealed: (vaultId: string, limit = 100) =>
+    request<string[]>('GET', `/vaults/${vaultId}/search/unindexed?limit=${limit}`),
   replaceSearchTokens: (memoryId: string, tokens: string[]) =>
     request<void>('PUT', `/memories/${memoryId}/search-tokens`, { tokens }),
 

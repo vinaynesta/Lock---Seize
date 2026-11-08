@@ -40,7 +40,13 @@ public class KeyBundleService {
     }
 
     public record NewBundle(String publicKey, String wrappedByPassphrase, Map<String, Object> passphraseKdf,
-                            String wrappedByRecovery, Map<String, Object> recoveryKdf) {}
+                            String wrappedByRecovery, Map<String, Object> recoveryKdf, String pqPublicKey) {
+
+        public NewBundle(String publicKey, String wrappedByPassphrase, Map<String, Object> passphraseKdf,
+                         String wrappedByRecovery, Map<String, Object> recoveryKdf) {
+            this(publicKey, wrappedByPassphrase, passphraseKdf, wrappedByRecovery, recoveryKdf, null);
+        }
+    }
 
     @Transactional
     public KeyBundle create(UUID userId, String password, String mfaCode, NewBundle req) {
@@ -57,6 +63,9 @@ public class KeyBundleService {
                 E2eFormats.wrappedSecretKey(req.wrappedByRecovery(), "wrappedByRecovery"),
                 E2eFormats.kdf(req.recoveryKdf(), "recoveryKdf", true),
                 Instant.now(clock)));
+        if (req.pqPublicKey() != null) {
+            bundle.setPqPublicKey(E2eFormats.pqPublicKey(req.pqPublicKey()), Instant.now(clock));
+        }
         audit.record(AuditEventType.KEY_BUNDLE_CREATED, userId, null, null, Map.of("fingerprint", fingerprint(bundle.getPublicKey())));
         return bundle;
     }
@@ -81,6 +90,27 @@ public class KeyBundleService {
         bundle.rewrapPassphrase(E2eFormats.wrappedSecretKey(wrappedByPassphrase, "wrappedByPassphrase"),
                 E2eFormats.kdf(passphraseKdf, "passphraseKdf", false), Instant.now(clock));
         audit.record(AuditEventType.KEY_BUNDLE_PASSPHRASE_CHANGED, userId, null, null);
+        return bundle;
+    }
+
+    /**
+     * Roadmap 6.1: publishes the ML-KEM public key of a bundle made before format v4. Set once; the same
+     * key again is a no-op, a different one is refused. No password needed: the key is derived from the
+     * account secret on the device, and a planted key could only downgrade hybrid wraps to X25519
+     * strength (both shares are needed), while the owner's devices check it against their own (§8).
+     */
+    @Transactional
+    public KeyBundle publishPqKey(UUID userId, String pqPublicKey) {
+        KeyBundle bundle = get(userId);
+        byte[] key = E2eFormats.pqPublicKey(pqPublicKey);
+        if (bundle.getPqPublicKey() != null) {
+            if (!java.util.Arrays.equals(bundle.getPqPublicKey(), key)) {
+                throw ApiException.conflict("PQ_KEY_EXISTS", "This account already has a different post-quantum key");
+            }
+            return bundle;
+        }
+        bundle.setPqPublicKey(key, Instant.now(clock));
+        audit.record(AuditEventType.KEY_BUNDLE_PQ_KEY_PUBLISHED, userId, null, null, Map.of("fingerprint", fingerprint(bundle.getPublicKey())));
         return bundle;
     }
 
