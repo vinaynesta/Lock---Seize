@@ -93,6 +93,8 @@ export interface KeyBundle {
   passphraseKdf: import('@/lib/sealed').Kdf;
   wrappedByRecovery: string;
   recoveryKdf: import('@/lib/sealed').Kdf;
+  /** ML-KEM-768 public key (roadmap 6.1); null on bundles made before format v4 until a device publishes it. */
+  pqPublicKey?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -111,8 +113,9 @@ export interface DeviceApproval {
 export interface VaultKeyState {
   vaultId: string;
   currentVersion: number;
-  myKeys: { keyVersion: number; wrappedKey: string; wrappedBy: string; createdAt: string }[];
-  members: { userId: string; publicKey: string; fingerprint: string }[];
+  /** `wrappedByPublicKey`: the wrapper's key when the copy was stored (format-2 copies are verified with it). */
+  myKeys: { keyVersion: number; wrappedKey: string; wrappedBy: string; wrappedByPublicKey: string | null; createdAt: string }[];
+  members: { userId: string; publicKey: string; fingerprint: string; pqPublicKey?: string | null }[];
   /** Active members who don't have the current version yet. */
   missingCurrent: string[];
 }
@@ -124,6 +127,25 @@ export interface EncryptedFields {
   thought: string | null;
   feeling: string | null;
   location: string | null;
+  /** Encrypted "lat,lng" (roadmap 5.1). */
+  coordinates?: string | null;
+}
+
+/** An independent timestamp of a locked memory's content hash (roadmap 6.2). */
+export interface MemoryTimestamp {
+  id: string;
+  kind: 'OTS' | 'RFC3161';
+  provider: string;
+  /** PENDING: not stamped yet · STAMPED: OpenTimestamps waiting for Bitcoin · COMPLETE · FAILED. */
+  status: 'PENDING' | 'STAMPED' | 'COMPLETE' | 'FAILED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A memory's map position, WGS 84 degrees (roadmap 5.1). */
+export interface Coordinates {
+  latitude: number;
+  longitude: number;
 }
 
 export interface Member {
@@ -184,6 +206,8 @@ export interface Memory {
   thought: string | null;
   feeling: string | null;
   location: string | null;
+  /** Map position; null when not pinned (or, in a sealed vault, until decrypted on the device). */
+  coordinates?: Coordinates | null;
   occurredAt: string;
   revealAt: string | null;
   sealedCapsule: boolean;
@@ -203,6 +227,7 @@ export interface MemoryInput {
   location?: string | null;
   occurredAt?: string | null;
   revealAt?: string | null;
+  coordinates?: Coordinates | null;
 }
 
 export interface Reflection {

@@ -40,6 +40,9 @@ public class KeyBundle {
     @Column(nullable = false, updatable = false)
     private Map<String, Object> recoveryKdf;
 
+    /** ML-KEM-768 public key (roadmap 6.1); set once, null on bundles made before format v4 until upgraded. */
+    private byte[] pqPublicKey;
+
     @Version
     private long version;
 
@@ -71,6 +74,13 @@ public class KeyBundle {
     }
 
     public UUID getUserId() { return userId; }
+    public byte[] getPqPublicKey() { return pqPublicKey == null ? null : pqPublicKey.clone(); }
+
+    /** Write-once (also enforced by trg_user_key_bundles_pq_public_key). */
+    void setPqPublicKey(byte[] key, Instant now) {
+        this.pqPublicKey = key;
+        this.updatedAt = now;
+    }
     public byte[] getPublicKey() { return publicKey.clone(); }
     public byte[] getWrappedByPassphrase() { return wrappedByPassphrase.clone(); }
     public Map<String, Object> getPassphraseKdf() { return passphraseKdf; }

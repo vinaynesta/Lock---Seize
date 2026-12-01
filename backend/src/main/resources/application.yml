@@ -79,8 +79,10 @@ lock:
     kms-endpoint: ${LOCK_KMS_ENDPOINT:}      # only for LocalStack-style testing
   rate-limit:
     auth-requests-per-minute: 20   # per client IP, per /auth endpoint
-    max-failed-logins: 5           # wrong passwords per account before a temporary lockout
+    max-failed-logins: 5           # wrong passwords per account from one IP before that IP is locked out of it
+    max-failed-logins-per-account: 50  # from all IPs together (botnet backstop)
     lockout: PT15M
+    store: ${LOCK_RATE_LIMIT_STORE:memory}  # memory (one instance) | postgres (shared by every instance)
   scan:
     # clamav: a clamd sidecar (production). dev: recognises only the EICAR test file (refused in prod).
     provider: ${LOCK_SCAN_PROVIDER:dev}
@@ -115,6 +117,14 @@ lock:
       free: 5GB
       plus: 200GB
       premium: 2TB
+  timestamp:
+    # Roadmap 6.2: stamp each locked memory's content hash with independent services, so the proof of
+    # preservation stays verifiable without Lock. Only the 32-byte hash is sent. Off by default.
+    enabled: ${LOCK_TIMESTAMP_ENABLED:false}
+    ots-calendars: ${LOCK_TIMESTAMP_OTS_CALENDARS:https://a.pool.opentimestamps.org,https://b.pool.opentimestamps.org}
+    tsa-urls: ${LOCK_TIMESTAMP_TSA_URLS:https://freetsa.org/tsr}
+    timeout: PT20S
+    upgrade-after: PT3H   # how long to wait before asking a calendar for the Bitcoin-confirmed proof
   cold-tier:
     # Tag originals of memories locked longer than "after" with lock-tier=cold. A bucket lifecycle rule
     # on that tag moves them to an instant-retrieval class (GLACIER_IR), so Relive never waits on a

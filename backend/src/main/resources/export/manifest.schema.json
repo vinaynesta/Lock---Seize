@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lock.app/schema/lock-export-v3.json",
+  "title": "Lock archive manifest (lock-export/v3)",
+  "description": "Every memory in one vault as its owner could see it at export time. Media paths are relative to this file. Dates are ISO 8601 UTC.",
+  "type": "object",
+  "required": ["format", "vaultId", "exportedAt", "memories"],
+  "properties": {
+    "format": { "const": "lock-export/v3" },
+    "vaultId": { "type": "string", "format": "uuid" },
+    "vaultName": { "type": "string" },
+    "exportedAt": { "type": "string", "format": "date-time" },
+    "sealed": { "type": "boolean", "description": "True for a Sealed Vault export, built on the device." },
+    "memories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["memory", "files"],
+        "properties": {
+          "memory": {
+            "type": "object",
+            "required": ["id", "state", "occurredAt"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "state": { "enum": ["DRAFT", "SEALING", "LOCKED", "ARCHIVED"] },
+              "title": { "type": ["string", "null"] },
+              "thought": { "type": ["string", "null"] },
+              "feeling": { "type": ["string", "null"] },
+              "location": { "type": ["string", "null"] },
+              "coordinates": {
+                "type": ["object", "null"],
+                "properties": { "latitude": { "type": "number" }, "longitude": { "type": "number" } }
+              },
+              "occurredAt": { "type": "string", "format": "date-time" },
+              "lockedAt": { "type": ["string", "null"], "format": "date-time" },
+              "contentHash": { "type": ["string", "null"], "description": "SHA-256 proof of preservation, hex." }
+            }
+          },
+          "reflections": { "type": "array", "items": { "type": "object" } },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["path", "mimeType"],
+              "properties": {
+                "id": { "type": "string", "format": "uuid" },
+                "type": { "enum": ["PHOTO", "VIDEO", "AUDIO"] },
+                "mimeType": { "type": "string" },
+                "path": { "type": "string" },
+                "checksumSha256": { "type": "string", "description": "As stored (base64). The bag's manifest-sha256.txt holds hex digests of the files as exported." }
+              }
+            }
+          },
+          "proofs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": { "kind": { "enum": ["OTS", "RFC3161"] }, "path": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}
