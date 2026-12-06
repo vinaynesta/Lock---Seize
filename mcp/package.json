@@ -23,6 +23,6 @@
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^22.20.7",
-    "typescript": "~6.0.3"
+    "typescript": "~7.0.2"
   }
 }
