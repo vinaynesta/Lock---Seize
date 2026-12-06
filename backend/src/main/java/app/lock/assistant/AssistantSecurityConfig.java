@@ -23,7 +23,7 @@ public class AssistantSecurityConfig {
         app.lock.config.SecurityConfig.apiHeaders(http);
         return http
                 .securityMatcher("/assistant/v1/**")
-                .csrf(csrf -> csrf.disable())
+                .csrf(csrf -> {})
                 .cors(cors -> cors.disable()) // called by a local MCP server, never by a browser
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(new AssistantTokenFilter(tokens, limiter), AnonymousAuthenticationFilter.class)
