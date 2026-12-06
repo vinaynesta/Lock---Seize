@@ -16,7 +16,7 @@ import java.util.UUID;
 @Table(name = "vault_members")
 public class VaultMember {
 
-    public enum Role { OWNER, MEMBER }
+    public enum Role { OWNER, MEMBER, VIEWER }
 
     public enum Status { INVITED, ACTIVE, DECLINED, REMOVED, LEFT }
 

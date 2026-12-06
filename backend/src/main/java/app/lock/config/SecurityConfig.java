@@ -103,4 +103,11 @@ public class SecurityConfig {
         }
         return new SecretKeySpec(bytes, "HmacSHA256");
     }
+
+    public static HttpSecurity apiHeaders(HttpSecurity http) throws Exception {
+        return http
+                .cors(Customizer.withDefaults())
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
+    }
 }

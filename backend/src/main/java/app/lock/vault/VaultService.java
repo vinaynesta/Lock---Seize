@@ -294,4 +294,37 @@ public class VaultService {
         keys.deleteAll(keys.findByVaultId(vaultId));
         vaults.delete(vault);
     }
+
+    // ---- Legacy access -----------------------------------------------------------------
+
+    /**
+     * Grants a legacy contact read access to the owner's personal vault.
+     * Called by LegacyService when the waiting period expires.
+     */
+    @Transactional
+    public void grantLegacyAccess(UUID vaultId, UUID ownerId, UUID beneficiaryId) {
+        Vault vault = vaults.findById(vaultId)
+                .orElseThrow(() -> ApiException.notFound("Vault"));
+        if (!vault.getOwnerId().equals(ownerId)) {
+            throw ApiException.forbidden("Not the vault owner");
+        }
+        Instant now = Instant.now(clock);
+        members.findById(new VaultMember.Id(vaultId, beneficiaryId))
+                .ifPresentOrElse(
+                        m -> m.accept(now),
+                        () -> members.save(VaultMember.invited(vaultId, beneficiaryId, ownerId, now)).accept(now)
+                );
+    }
+
+    /**
+     * Returns true if the user owns a SERVER-encrypted vault with the given id.
+     * Used by LegacyService to guard check-in and cancellation.
+     */
+    @Transactional(readOnly = true)
+    public boolean ownsServerVault(UUID vaultId, UUID userId) {
+        return vaults.findById(vaultId)
+                .filter(v -> v.getOwnerId().equals(userId))
+                .filter(v -> v.getEncryption() == Vault.Encryption.SERVER)
+                .isPresent();
+    }
 }
