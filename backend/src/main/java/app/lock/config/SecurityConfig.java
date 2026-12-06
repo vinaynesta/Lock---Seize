@@ -36,7 +36,6 @@ public class SecurityConfig {
         return http
                 .addFilterBefore(new AuthRateLimitFilter(limiter, props), BearerTokenAuthenticationFilter.class)
                 .cors(Customizer.withDefaults())
-                .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/auth/register", "/auth/login", "/auth/refresh", "/auth/logout",
@@ -107,7 +106,6 @@ public class SecurityConfig {
     public static HttpSecurity apiHeaders(HttpSecurity http) throws Exception {
         return http
                 .cors(Customizer.withDefaults())
-                .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
     }
 }
