@@ -22,7 +22,7 @@
         <springdoc.version>3.1.1</springdoc.version>
         <aws-sdk.version>2.55.14</aws-sdk.version>
         <embedded-postgres.version>2.2.2</embedded-postgres.version>
-        <embedded-postgres-binaries.version>17.6.0</embedded-postgres-binaries.version>
+        <embedded-postgres-binaries.version>19.0.0</embedded-postgres-binaries.version>
     </properties>
 
     <dependencyManagement>
