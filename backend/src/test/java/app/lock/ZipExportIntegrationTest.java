@@ -32,7 +32,7 @@ class ZipExportIntegrationTest extends IntegrationTest {
     void zipContainsManifestAndOriginalMediaWithMatchingHashes() throws Exception {
         TestUser vic = register("Vic");
         String vaultId = personalVault(vic);
-        String locked = createMemory(vic, vaultId, "Graduation");
+        String locked = createMemory(vic, vaultId, "Graduation </script><b>");
         byte[] photo = "original-photo-bytes".getBytes(StandardCharsets.UTF_8);
         String assetId = uploadPhoto(vic, locked, photo);
         lockNow(vic, locked);
@@ -59,15 +59,40 @@ class ZipExportIntegrationTest extends IntegrationTest {
         String key = url.substring(url.indexOf("exports/"));
 
         Map<String, byte[]> zip = unzip(storage.get(key).orElseThrow());
-        String manifest = new String(zip.get("manifest.json"), StandardCharsets.UTF_8);
-        assertThat((String) JsonPath.read(manifest, "$.format")).isEqualTo("lock-export/v2");
+        java.nio.file.Files.write(java.nio.file.Path.of("target", "export-sample.zip"), storage.get(key).orElseThrow()); // for `bagit.py --validate`
+        String manifest = new String(zip.get("data/manifest.json"), StandardCharsets.UTF_8);
+        assertThat((String) JsonPath.read(manifest, "$.format")).isEqualTo("lock-export/v3");
         List<String> titles = JsonPath.read(manifest, "$.memories[*].memory.title");
-        assertThat(titles).containsExactlyInAnyOrder("Graduation", "Still a draft");
+        assertThat(titles).containsExactlyInAnyOrder("Graduation </script><b>", "Still a draft");
+        assertThat((String) JsonPath.read(manifest, "$.vaultName")).isNotBlank();
+
+        // Roadmap 6.3: a valid BagIt bag. Every payload file is listed with its SHA-256, Payload-Oxum adds up.
+        assertThat(new String(zip.get("bagit.txt"), StandardCharsets.UTF_8)).startsWith("BagIt-Version: 1.0");
+        String bagManifest = new String(zip.get("manifest-sha256.txt"), StandardCharsets.UTF_8);
+        long bytes = 0;
+        int count = 0;
+        for (String line : bagManifest.strip().split("\n")) {
+            String[] parts = line.split("  ", 2);
+            byte[] content = zip.get(parts[1]);
+            assertThat(content).as(parts[1]).isNotNull();
+            assertThat(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content))).isEqualTo(parts[0]);
+            bytes += content.length;
+            count++;
+        }
+        assertThat(zip.keySet().stream().filter(k -> k.startsWith("data/")).count()).isEqualTo(count);
+        assertThat(new String(zip.get("bag-info.txt"), StandardCharsets.UTF_8)).contains("Payload-Oxum: " + bytes + "." + count);
+        assertThat(new String(zip.get("tagmanifest-sha256.txt"), StandardCharsets.UTF_8))
+                .contains("  bagit.txt").contains("  bag-info.txt").contains("  manifest-sha256.txt");
+        // The offline viewer embeds the manifest with '<' escaped, so no memory text can end the script.
+        String viewer = new String(zip.get("data/index.html"), StandardCharsets.UTF_8);
+        assertThat(viewer).contains("\\u003c/script>\\u003cb>").doesNotContain("__LOCK_MANIFEST__");
+        assertThat(viewer.indexOf("</script>")).isGreaterThan(viewer.indexOf("lock-manifest"));
+        assertThat(zip).containsKey("data/schema/manifest.schema.json");
         List<String> paths = JsonPath.read(manifest, "$.memories[?(@.memory.id == '" + locked + "')].files[0].path");
         List<String> checksums = JsonPath.read(manifest, "$.memories[?(@.memory.id == '" + locked + "')].files[0].checksumSha256");
         assertThat(paths.getFirst()).isEqualTo("media/" + locked + "/" + assetId + ".jpg");
-        assertThat(zip.get(paths.getFirst())).isEqualTo(photo);
-        assertThat(InMemoryObjectStorage.sha256Base64(zip.get(paths.getFirst()))).isEqualTo(checksums.getFirst());
+        assertThat(zip.get("data/" + paths.getFirst())).isEqualTo(photo); // paths are relative to manifest.json
+        assertThat(InMemoryObjectStorage.sha256Base64(zip.get("data/" + paths.getFirst()))).isEqualTo(checksums.getFirst());
         List<String> hashes = JsonPath.read(manifest, "$.memories[?(@.memory.id == '" + locked + "')].memory.contentHash");
         assertThat(hashes.getFirst()).hasSize(64);
 
@@ -97,7 +122,7 @@ class ZipExportIntegrationTest extends IntegrationTest {
         String url = read(mvc.perform(get("/exports/" + exportId + "/download").with(xia.auth()))
                 .andReturn().getResponse().getContentAsString(), "$.url");
         String manifest = new String(unzip(storage.get(url.substring(url.indexOf("exports/"))).orElseThrow())
-                .get("manifest.json"), StandardCharsets.UTF_8);
+                .get("data/manifest.json"), StandardCharsets.UTF_8);
         List<String> titles = JsonPath.read(manifest, "$.memories[*].memory.title");
         assertThat(titles).containsExactly("Shared moment");
 

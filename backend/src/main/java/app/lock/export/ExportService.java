@@ -53,14 +53,17 @@ import tools.jackson.databind.json.JsonMapper;
  * holds decrypted content, so it expires after {@code lock.export.ttl} and only its requester can
  * fetch it. Exports see exactly what the requester can see: their own drafts, no unopened capsules.
  *
- * <p>ZIP layout: {@code manifest.json} (format {@code lock-export/v2}: memories, reflections, the
- * proof-of-preservation hash and each file's SHA-256) and {@code media/<memoryId>/<assetId>.<ext>}.
+ * <p>Layout (format {@code lock-export/v3}, roadmap 6.3): a BagIt 1.0 bag ({@link BagWriter}) whose
+ * payload {@code data/} holds {@code manifest.json} (memories, reflections, map positions, the
+ * proof-of-preservation hash), {@code media/<memoryId>/<assetId>.<ext>} (originals, byte for byte),
+ * {@code proofs/<memoryId>/<timestampId>.ots|.tsr} (independent timestamps, 6.2),
+ * {@code schema/manifest.schema.json}, and {@code index.html}, an offline viewer that needs no Lock code.
  */
 @Service
 public class ExportService implements OutboxEventHandler {
 
     static final String EXPORT_REQUESTED = "export.requested";
-    static final String FORMAT = "lock-export/v2";
+    static final String FORMAT = "lock-export/v3";
 
     private static final Logger log = LoggerFactory.getLogger(ExportService.class);
     private static final int PAGE_SIZE = 200;
@@ -78,10 +81,13 @@ public class ExportService implements OutboxEventHandler {
     private final TransactionTemplate readTx;
     private final LockProperties props;
     private final Clock clock;
+    private final app.lock.timestamp.TimestampService timestamps;
 
     public ExportService(VaultExportRepository exports, MemoryService memories, MemoryAssetRepository assets,
                          VaultService vaults, ObjectStorage storage, AuditService audit, OutboxPublisher outbox,
-                         JsonMapper json, PlatformTransactionManager transactions, LockProperties props, Clock clock) {
+                         JsonMapper json, PlatformTransactionManager transactions, LockProperties props, Clock clock,
+                         app.lock.timestamp.TimestampService timestamps) {
+        this.timestamps = timestamps;
         this.exports = exports;
         this.memories = memories;
         this.assets = assets;
@@ -221,8 +227,12 @@ public class ExportService implements OutboxEventHandler {
     public record ExportedAsset(UUID id, MemoryAsset.Type type, String mimeType, long sizeBytes,
                                 String checksumSha256, String path) {}
 
+    public record ExportedProof(UUID id, String kind, String status, String path) {}
+
     public record ExportedMemory(MemoryView memory, List<MemoryService.ReflectionView> reflections,
-                                 List<ExportedAsset> files) {}
+                                 List<ExportedAsset> files, List<ExportedProof> proofs) {}
+
+    private record ProofFile(String path, UUID memoryId, UUID timestampId) {}
 
     /**
      * Pass 1 streams the manifest, one memory at a time, and notes which media to include. Pass 2
@@ -230,38 +240,108 @@ public class ExportService implements OutboxEventHandler {
      */
     private Counts writeZip(VaultExport export, Path file) throws IOException {
         List<MediaFile> media = new ArrayList<>();
+        List<ProofFile> proofs = new ArrayList<>();
         int memoryCount;
+        // The manifest is also embedded in index.html, so a copy goes to a temp file while it streams.
+        Path manifestCopy = Files.createTempFile("lock-manifest-", ".json");
         try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(file)))) {
-            zip.putNextEntry(new ZipEntry("manifest.json"));
-            Integer written = readTx.execute(status -> {
-                try {
-                    return writeManifest(export, new NonClosing(zip), media);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            });
-            memoryCount = written == null ? 0 : written;
-            zip.closeEntry();
+            BagWriter bag = new BagWriter(zip);
+            try (OutputStream entry = bag.payload("manifest.json");
+                 OutputStream copy = new BufferedOutputStream(Files.newOutputStream(manifestCopy))) {
+                OutputStream tee = new java.io.FilterOutputStream(entry) {
+                    @Override
+                    public void write(byte[] b, int off, int len) throws IOException {
+                        entry.write(b, off, len);
+                        copy.write(b, off, len);
+                    }
+
+                    @Override
+                    public void write(int b) throws IOException {
+                        entry.write(b);
+                        copy.write(b);
+                    }
+
+                    @Override
+                    public void close() {
+                        // the entry and the copy are closed by the try block
+                    }
+                };
+                Integer written = readTx.execute(status -> {
+                    try {
+                        return writeManifest(export, tee, media, proofs);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                });
+                memoryCount = written == null ? 0 : written;
+            }
 
             // Media copy happens outside any transaction: it can take a while for a large vault.
             for (MediaFile m : media) {
-                zip.putNextEntry(new ZipEntry(m.path()));
-                try (InputStream in = storage.read(m.objectKey())) {
-                    in.transferTo(zip);
+                try (OutputStream out = bag.payload(m.path()); InputStream in = storage.read(m.objectKey())) {
+                    in.transferTo(out);
                 }
-                zip.closeEntry();
             }
+            for (ProofFile p : proofs) {
+                Map<String, Object> row = timestamps.proof(p.memoryId(), p.timestampId());
+                if (row != null) {
+                    try (OutputStream out = bag.payload(p.path())) {
+                        out.write((byte[]) row.get("proof"));
+                    }
+                }
+            }
+            try (OutputStream out = bag.payload("schema/manifest.schema.json");
+                 InputStream in = resource("export/manifest.schema.json")) {
+                in.transferTo(out);
+            }
+            try (OutputStream out = bag.payload("index.html")) {
+                writeViewer(out, manifestCopy);
+            }
+            bag.finish("Lock vault archive, format " + FORMAT + ". Open data/index.html in any browser.");
+        } finally {
+            Files.deleteIfExists(manifestCopy);
         }
         return new Counts(memoryCount, media.size());
     }
 
+    /** The offline viewer with the manifest embedded; every '<' is escaped so no text can close the script tag. */
+    private static void writeViewer(OutputStream out, Path manifest) throws IOException {
+        String template;
+        try (InputStream in = resource("export/viewer.html")) {
+            template = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        int at = template.indexOf("__LOCK_MANIFEST__");
+        out.write(template.substring(0, at).getBytes(StandardCharsets.UTF_8));
+        try (InputStream in = new java.io.BufferedInputStream(Files.newInputStream(manifest))) {
+            byte[] lt = "\\u003c".getBytes(StandardCharsets.US_ASCII);
+            int b;
+            while ((b = in.read()) != -1) {
+                if (b == '<') {
+                    out.write(lt);
+                } else {
+                    out.write(b);
+                }
+            }
+        }
+        out.write(template.substring(at + "__LOCK_MANIFEST__".length()).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static InputStream resource(String path) throws IOException {
+        InputStream in = ExportService.class.getClassLoader().getResourceAsStream(path);
+        if (in == null) {
+            throw new IOException("missing resource " + path);
+        }
+        return in;
+    }
+
     /** Streams the manifest page by page and collects the media to copy. Returns the number of memories. */
-    private int writeManifest(VaultExport export, OutputStream out, List<MediaFile> media) throws IOException {
+    private int writeManifest(VaultExport export, OutputStream out, List<MediaFile> media, List<ProofFile> proofs) throws IOException {
         UUID userId = export.getRequestedBy();
         UUID vaultId = export.getVaultId();
         int memoryCount = 0;
-        write(out, "{\"format\":\"" + FORMAT + "\",\"vaultId\":\"" + vaultId + "\",\"exportedAt\":\""
-                + Instant.now(clock) + "\",\"memories\":[");
+        String vaultName = vaults.get(vaultId, userId).getName();
+        write(out, "{\"format\":\"" + FORMAT + "\",\"vaultId\":\"" + vaultId + "\",\"vaultName\":"
+                + json.writeValueAsString(vaultName) + ",\"exportedAt\":\"" + Instant.now(clock) + "\",\"memories\":[");
         TimelineCursor cursor = null;
         do {
             MemoryService.TimelinePage page = memories.timeline(vaultId, userId, null, null, null, cursor, PAGE_SIZE);
@@ -278,8 +358,16 @@ public class ExportService implements OutboxEventHandler {
                         media.add(new MediaFile(path, assets.findById(a.id()).orElseThrow().getObjectKey()));
                     }
                 }
+                List<ExportedProof> stamped = new ArrayList<>();
+                for (app.lock.timestamp.TimestampService.Proof p : timestamps.list(full.id())) {
+                    if (p.status().equals("STAMPED") || p.status().equals("COMPLETE")) {
+                        String path = "proofs/%s/%s%s".formatted(full.id(), p.id(), p.kind().equals("OTS") ? ".ots" : ".tsr");
+                        stamped.add(new ExportedProof(p.id(), p.kind(), p.status(), path));
+                        proofs.add(new ProofFile(path, full.id(), p.id()));
+                    }
+                }
                 write(out, memoryCount++ == 0 ? "" : ",");
-                out.write(json.writeValueAsBytes(new ExportedMemory(full, reflections, files)));
+                out.write(json.writeValueAsBytes(new ExportedMemory(full, reflections, files, stamped)));
             }
             cursor = page.next();
         } while (cursor != null);

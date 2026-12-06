@@ -17,7 +17,8 @@ interface Session {
   /** Resolves to an MFA challenge when two-step verification is on; finish with {@link completeMfa}. */
   signIn: (email: string, password: string) => Promise<MfaChallenge | void>;
   completeMfa: (mfaToken: string, code: string) => Promise<void>;
-  signUp: (email: string, password: string, displayName: string) => Promise<void>;
+  /** `birthDate`: YYYY-MM-DD, checked by the server and never stored (roadmap 6.5). */
+  signUp: (email: string, password: string, displayName: string, birthDate: string) => Promise<void>;
   /** Changes the password; other devices are signed out, this one stays signed in. */
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -95,7 +96,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await accept(res);
       },
       completeMfa: async (mfaToken, code) => accept(await api.loginMfa(mfaToken, code.trim())),
-      signUp: async (email, password, displayName) => accept(await api.register(email, password, displayName)),
+      signUp: async (email, password, displayName, birthDate) =>
+        accept(await api.register(email, password, displayName, birthDate)),
       changePassword: async (currentPassword, newPassword) =>
         accept(await api.changePassword(currentPassword, newPassword)),
       signOut,

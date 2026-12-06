@@ -7,15 +7,23 @@ import './cryptoRandom';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
 
-import { toBase64 } from './sealed';
+import { subkey, toBase64 } from './sealed';
 
 const MIN_PREFIX = 3;
 const MAX_WORD = 40;
 const TOKEN_BYTES = 16;
 const encoder = new TextEncoder();
 
-/** Same derivation as the server's ContentCipher.searchKey: never equal to the vault key itself. */
+/**
+ * Format v3 (security review I4): the search subkey, HKDF(vault key, "lock:subkey:search:v3"). Tokens
+ * stored since v3 use it.
+ */
 export function searchKey(vaultKey: Uint8Array): Uint8Array {
+  return subkey(vaultKey, 'search');
+}
+
+/** The derivation before v3 (same as the server's ContentCipher.searchKey); still queried, so older tokens match. */
+export function legacySearchKey(vaultKey: Uint8Array): Uint8Array {
   return hmac(sha256, vaultKey, encoder.encode('lock:search-index:v1'));
 }
 
@@ -55,9 +63,12 @@ export function memoryTokens(vaultKey: Uint8Array, ...fields: (string | null | u
   return [...terms].map((t) => blind(key, t));
 }
 
-/** Per query word, its candidate tokens under every key version this device holds. */
+/**
+ * Per query word, its candidate tokens under every key version this device holds, with both the v3
+ * search subkey and the older derivation, so memories indexed before v3 are still found.
+ */
 export function queryTokens(vaultKeys: Uint8Array[], query: string): string[][] {
-  const keys = vaultKeys.map(searchKey);
+  const keys = vaultKeys.flatMap((k) => [searchKey(k), legacySearchKey(k)]);
   return words(query)
     .slice(0, 20)
     .map((w) => keys.flatMap((k) => queryTerms(w).map((t) => blind(k, t))));

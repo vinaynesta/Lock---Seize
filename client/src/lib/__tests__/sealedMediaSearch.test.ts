@@ -1,12 +1,13 @@
 /// <reference types="jest" />
 import '../cryptoRandom'; // first, as in the app: noble reads globalThis.crypto when it loads
+import { hkdf } from '@noble/hashes/hkdf';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
 
 import { parseQr } from '../deviceApproval';
 import { generateKeyPair, generateVaultKey, toBase64, unwrapVaultKey, wrapVaultKey } from '../sealed';
 import { decryptMedia, encryptMedia, encryptedSize, MEDIA_HEADER } from '../sealedMedia';
-import { blind, indexTerms, memoryTokens, queryTokens, searchKey, words } from '../sealedSearch';
+import { blind, indexTerms, legacySearchKey, memoryTokens, queryTokens, searchKey, words } from '../sealedSearch';
 
 jest.mock('@/api/lock', () => ({ api: {} }));
 jest.mock('expo-crypto', () => ({
@@ -21,33 +22,33 @@ describe('sealed media', () => {
 
   test('round-trips across chunk boundaries and matches the size the server expects', () => {
     for (const n of [0, 1, 99, 100, 101, 350]) {
-      const ct = encryptMedia(key, 'original', 'mem-1', bytes(n), 100);
+      const ct = encryptMedia(key, 'original', 'mem-1', 'asset-1', bytes(n), 100);
       expect(ct.length).toBe(encryptedSize(n, 100));
-      expect(decryptMedia(key, 'original', 'mem-1', ct, 100)).toEqual(bytes(n));
+      expect(decryptMedia(key, 'original', 'mem-1', 'asset-1', ct, 100)).toEqual(bytes(n));
     }
     // Default 1 MiB chunks: header + plaintext + 16 per chunk (backend E2eFormats.mediaOverhead).
     expect(encryptedSize(3 * (1 << 20))).toBe(16 + 3 * (1 << 20) + 3 * 16);
   });
 
   test('truncation, reordering, tampering, wrong memory or purpose all fail', () => {
-    const ct = encryptMedia(key, 'original', 'mem-1', bytes(350), 100);
+    const ct = encryptMedia(key, 'original', 'mem-1', 'asset-1', bytes(350), 100);
     const step = 116;
-    expect(() => decryptMedia(key, 'original', 'mem-1', ct.subarray(0, MEDIA_HEADER + 2 * step), 100)).toThrow();
+    expect(() => decryptMedia(key, 'original', 'mem-1', 'asset-1', ct.subarray(0, MEDIA_HEADER + 2 * step), 100)).toThrow();
     const swapped = new Uint8Array(ct);
     swapped.set(ct.subarray(MEDIA_HEADER + step, MEDIA_HEADER + 2 * step), MEDIA_HEADER);
     swapped.set(ct.subarray(MEDIA_HEADER, MEDIA_HEADER + step), MEDIA_HEADER + step);
-    expect(() => decryptMedia(key, 'original', 'mem-1', swapped, 100)).toThrow();
+    expect(() => decryptMedia(key, 'original', 'mem-1', 'asset-1', swapped, 100)).toThrow();
     const flipped = new Uint8Array(ct);
     flipped[MEDIA_HEADER + 5] ^= 1;
-    expect(() => decryptMedia(key, 'original', 'mem-1', flipped, 100)).toThrow();
-    expect(() => decryptMedia(key, 'original', 'mem-2', ct, 100)).toThrow();
-    expect(() => decryptMedia(key, 'thumb', 'mem-1', ct, 100)).toThrow();
-    expect(() => decryptMedia(generateVaultKey(), 'original', 'mem-1', ct, 100)).toThrow();
+    expect(() => decryptMedia(key, 'original', 'mem-1', 'asset-1', flipped, 100)).toThrow();
+    expect(() => decryptMedia(key, 'original', 'mem-2', 'asset-1', ct, 100)).toThrow();
+    expect(() => decryptMedia(key, 'thumb', 'mem-1', 'asset-1', ct, 100)).toThrow();
+    expect(() => decryptMedia(generateVaultKey(), 'original', 'mem-1', 'asset-1', ct, 100)).toThrow();
   });
 
   test('two encryptions of the same file look unrelated (fresh salt, so a fresh key)', () => {
-    const a = encryptMedia(key, 'original', 'mem-1', bytes(50));
-    const b = encryptMedia(key, 'original', 'mem-1', bytes(50));
+    const a = encryptMedia(key, 'original', 'mem-1', 'asset-1', bytes(50));
+    const b = encryptMedia(key, 'original', 'mem-1', 'asset-1', bytes(50));
     expect(toBase64(a)).not.toBe(toBase64(b));
   });
 });
@@ -59,14 +60,23 @@ describe('sealed search', () => {
     expect(words('a'.repeat(50))[0]).toHaveLength(40);
   });
 
-  test('tokens are HMAC-SHA256 truncated to 16 bytes, under a key derived from the vault key', () => {
+  test('tokens are HMAC-SHA256 truncated to 16 bytes, under the v3 search subkey (legacy key still derivable)', () => {
     const vaultKey = generateVaultKey();
-    // Independent computation of the server's derivation (ContentCipher.searchKey + SearchTokenizer.blind).
     const enc = new TextEncoder();
-    const expectedKey = hmac(sha256, vaultKey, enc.encode('lock:search-index:v1'));
-    expect(toBase64(searchKey(vaultKey))).toBe(toBase64(expectedKey));
-    const expected = toBase64(hmac(sha256, expectedKey, enc.encode('w:beach')).subarray(0, 16));
-    expect(blind(searchKey(vaultKey), 'w:beach')).toBe(expected);
+    // v3 (review I4): HKDF(vault key, no salt, "lock:subkey:search:v3").
+    const v3Key = hkdf(sha256, vaultKey, new Uint8Array(0), enc.encode('lock:subkey:search:v3'), 32);
+    expect(toBase64(searchKey(vaultKey))).toBe(toBase64(v3Key));
+    expect(blind(searchKey(vaultKey), 'w:beach')).toBe(toBase64(hmac(sha256, v3Key, enc.encode('w:beach')).subarray(0, 16)));
+    // Before v3: the server's own derivation (ContentCipher.searchKey).
+    expect(toBase64(legacySearchKey(vaultKey))).toBe(toBase64(hmac(sha256, vaultKey, enc.encode('lock:search-index:v1'))));
+  });
+
+  test('memories indexed before v3 are still found', () => {
+    const k = generateVaultKey();
+    const oldToken = blind(legacySearchKey(k), 'w:lighthouse');
+    const [word] = queryTokens([k], 'lighthouse');
+    expect(word).toContain(oldToken);
+    expect(word).toContain(blind(searchKey(k), 'w:lighthouse'));
   });
 
   test('a prefix query finds the indexed word; other vaults and versions give other tokens', () => {

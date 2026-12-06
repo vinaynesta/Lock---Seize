@@ -33,11 +33,15 @@ export function mimeTypeOf(picked: ImagePickerAsset): string {
  * streaming/multipart upload later.
  */
 export async function uploadPickedAsset(memoryId: string, picked: ImagePickerAsset): Promise<Asset> {
-  const bytes = await (await fetch(picked.uri)).arrayBuffer();
-  const checksum = toBase64(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new Uint8Array(bytes)));
-  const mimeType = mimeTypeOf(picked);
+  return uploadFile(memoryId, picked.uri, assetTypeOf(picked), mimeTypeOf(picked));
+}
 
-  const ticket = await api.initiateUpload(memoryId, assetTypeOf(picked), mimeType, bytes.byteLength, checksum);
+/** The same direct upload for any local file, e.g. a voice recording (roadmap 7.1). */
+export async function uploadFile(memoryId: string, uri: string, type: AssetType, mimeType: string): Promise<Asset> {
+  const bytes = await (await fetch(uri)).arrayBuffer();
+  const checksum = toBase64(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new Uint8Array(bytes)));
+
+  const ticket = await api.initiateUpload(memoryId, type, mimeType, bytes.byteLength, checksum);
 
   const put = await fetch(ticket.uploadUrl, { method: ticket.method, headers: ticket.headers, body: bytes });
   if (!put.ok) {
