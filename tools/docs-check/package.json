@@ -7,7 +7,7 @@
     "check": "node check-mermaid.mjs ../../docs"
   },
   "devDependencies": {
-    "jsdom": "25.0.1",
+    "jsdom": "31.0.1",
     "mermaid": "11.4.1"
   }
 }
