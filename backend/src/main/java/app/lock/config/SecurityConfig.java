@@ -36,7 +36,6 @@ public class SecurityConfig {
         return http
                 .addFilterBefore(new AuthRateLimitFilter(limiter, props), BearerTokenAuthenticationFilter.class)
                 .cors(Customizer.withDefaults())
-                .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/auth/register", "/auth/login", "/auth/refresh", "/auth/logout",
@@ -102,5 +101,11 @@ public class SecurityConfig {
             throw new IllegalStateException("lock.jwt.secret must be at least 32 bytes");
         }
         return new SecretKeySpec(bytes, "HmacSHA256");
+    }
+
+    public static HttpSecurity apiHeaders(HttpSecurity http) throws Exception {
+        return http
+                .cors(Customizer.withDefaults())
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
     }
 }

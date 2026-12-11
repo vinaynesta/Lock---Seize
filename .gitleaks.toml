@@ -1,0 +1,10 @@
+# Secret scanning (roadmap 9.7). Runs in CI (.github/workflows/security.yml) and locally:
+#   gitleaks git --config .gitleaks.toml .
+title = "Lock secret scanning"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Published protocol test vectors: fixed, deliberately public keys (docs/sealed-vault-protocol.md §11)"
+paths = ['''^docs/sealed-vault-test-vectors\.json$''']
