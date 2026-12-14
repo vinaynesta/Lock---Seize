@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.1</version>
+        <version>4.2.0</version>
         <relativePath/>
     </parent>
 
@@ -19,9 +19,9 @@
 
     <properties>
         <java.version>21</java.version>
-        <springdoc.version>3.1.1</springdoc.version>
-        <aws-sdk.version>2.55.14</aws-sdk.version>
-        <embedded-postgres.version>2.2.2</embedded-postgres.version>
+        <springdoc.version>3.2.1</springdoc.version>
+        <aws-sdk.version>2.59.16</aws-sdk.version>
+        <embedded-postgres.version>2.2.3</embedded-postgres.version>
         <embedded-postgres-binaries.version>17.6.0</embedded-postgres-binaries.version>
     </properties>
 
