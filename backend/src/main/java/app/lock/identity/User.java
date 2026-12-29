@@ -47,6 +47,8 @@ public class User {
     @Column(nullable = false)
     private Instant updatedAt;
 
+    private Instant emailVerifiedAt;
+
     protected User() {}
 
     User(String email, String passwordHash, String displayName, Instant now) {
@@ -82,6 +84,15 @@ public class User {
         this.updatedAt = now;
     }
 
+    public boolean isEmailVerified() {
+        return emailVerifiedAt != null;
+    }
+
+    public void markEmailVerified(Instant verifiedAt) {
+        this.emailVerifiedAt = verifiedAt;
+        this.updatedAt = verifiedAt;
+    }
+
     public UUID getId() { return id; }
     public String getEmail() { return email; }
     public String getPasswordHash() { return passwordHash; }
@@ -89,4 +100,5 @@ public class User {
     public Status getStatus() { return status; }
     public String getPlan() { return plan; }
     public Instant getCreatedAt() { return createdAt; }
+    public Instant getEmailVerifiedAt() { return emailVerifiedAt; }
 }
