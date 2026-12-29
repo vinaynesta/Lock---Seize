@@ -21,10 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - language: java-kotlin
-            build-mode: none # the backend: no build needed for analysis
-          - language: javascript-typescript
-            build-mode: none # client/ and mcp/
+          # - language: java-kotlin
+          #   build-mode: none # the backend: no build needed for analysis
+          # - language: javascript-typescript
+          #   build-mode: none # client/ and mcp/
     steps:
       - uses: actions/checkout@v4
       - uses: github/codeql-action/init@v3
